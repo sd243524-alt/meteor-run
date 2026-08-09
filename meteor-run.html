@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meteor Run</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; overflow: hidden; color: #effaff; background: radial-gradient(circle at 50% -10%, #172e64, #070b1c 53%, #03040b); }
+    #shell { width: min(94vw, 760px); position: relative; padding: 18px; border: 1px solid #4d76b5; border-radius: 24px; background: linear-gradient(135deg, rgba(16, 32, 68, .88), rgba(7, 10, 28, .92)); box-shadow: 0 30px 90px #000a, inset 0 1px #ffffff22; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 2px 4px 14px; }
+    h1 { margin: 0; font-size: clamp(1.3rem, 4vw, 2rem); letter-spacing: .13em; text-transform: uppercase; color: #aeeeff; text-shadow: 0 0 14px #1ca3ed; }
+    #status { font-weight: 800; font-size: .82rem; letter-spacing: .09em; color: #ffd680; white-space: nowrap; }
+    #stage { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid #79bcff66; border-radius: 14px; background: #050916; }
+    canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+    #overlay { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: radial-gradient(circle, #061434b8, #03040bd9); transition: opacity .2s; }
+    #overlay.hidden { opacity: 0; pointer-events: none; }
+    .panel { max-width: 440px; }
+    .eyebrow { margin: 0 0 8px; color: #7ad5ff; font-size: .75rem; letter-spacing: .2em; font-weight: 900; }
+    h2 { margin: 0; font-size: clamp(2.1rem, 8vw, 4.5rem); line-height: .95; letter-spacing: -.06em; }
+    #message { min-height: 2.8em; margin: 15px auto 20px; color: #c9dbed; line-height: 1.45; }
+    button { border: 0; border-radius: 999px; padding: 13px 23px; color: #061224; background: linear-gradient(135deg, #a9f1ff, #59b8ff); box-shadow: 0 8px 28px #149cf766; font: inherit; font-weight: 950; letter-spacing: .08em; cursor: pointer; transition: transform .16s, filter .16s; }
+    button:hover { filter: brightness(1.12); transform: translateY(-2px); }
+    footer { display: flex; justify-content: space-between; gap: 10px; padding: 12px 5px 1px; color: #91a9c7; font-size: .76rem; }
+    kbd { padding: 2px 5px; border: 1px solid #7596bd; border-bottom-width: 2px; border-radius: 4px; color: #e9f7ff; font: inherit; }
+  </style>
+</head>
+<body>
+  <main id="shell">
+    <header><h1>Meteor Run</h1><div id="status">SCORE 0000 · BEST 0000</div></header>
+    <section id="stage" aria-label="Meteor Run game">
+      <canvas id="game" width="960" height="600"></canvas>
+      <div id="overlay"><div class="panel"><p class="eyebrow">ONE MORE FLIGHT</p><h2 id="title">OUTRUN THE STORM</h2><p id="message">Use <kbd>←</kbd> <kbd>→</kbd> or drag your ship. Collect cyan energy shards. Avoid meteors.</p><button id="start">START RUN</button></div></div>
+    </section>
+    <footer><span>Drag / arrows to steer</span><span><kbd>P</kbd> pause · <kbd>R</kbd> restart</span></footer>
+  </main>
+  <script>
+  (() => {
+    const canvas = document.querySelector('#game'), ctx = canvas.getContext('2d');
+    const status = document.querySelector('#status'), overlay = document.querySelector('#overlay');
+    const title = document.querySelector('#title'), message = document.querySelector('#message'), start = document.querySelector('#start');
+    const W = canvas.width, H = canvas.height; let best = +localStorage.meteorRunBest || 0;
+    let ship, rocks, shards, stars, score, t, last, running = false, paused = false, keys = {}, pointerX = null;
+    const rnd = (a,b) => a + Math.random() * (b-a);
+    function reset() { ship={x:W/2,y:H-67,r:18,trail:[]}; rocks=[]; shards=[]; stars=Array.from({length:115},()=>({x:rnd(0,W),y:rnd(0,H),z:rnd(.25,1.6)})); score=0; t=0; last=performance.now(); }
+    function begin() { reset(); running=true; paused=false; overlay.classList.add('hidden'); requestAnimationFrame(loop); }
+    function end() { running=false; best=Math.max(best,Math.floor(score)); localStorage.meteorRunBest=best; title.textContent='HULL BREACH'; message.innerHTML=`You flew <b>${Math.floor(score)}</b> light-years. Best run: <b>${best}</b>.`; start.textContent='FLY AGAIN'; overlay.classList.remove('hidden'); }
+    function meteor() { const r=rnd(17,40); rocks.push({x:rnd(r,W-r),y:-r*2,r,vy:rnd(180,280)+t*6,spin:rnd(-2,2),a:rnd(0,6.2),s:rnd(.7,1.25)}); }
+    function shard() { shards.push({x:rnd(30,W-30),y:-25,r:11,vy:rnd(170,225)+t*4,phase:rnd(0,6.2)}); }
+    function update(dt) {
+      t+=dt; score+=dt*10; const target=pointerX ?? ship.x + ((keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0))*360*dt;
+      ship.x += (Math.max(28,Math.min(W-28,target))-ship.x)*Math.min(1,dt*10);
+      ship.trail.unshift({x:ship.x,y:ship.y+17}); ship.trail.length=12;
+      stars.forEach(s=>{s.y+=s.z*(95+t*4)*dt; if(s.y>H){s.y=0;s.x=rnd(0,W);}});
+      if(Math.random()<dt*(1.15+t*.022)) meteor(); if(Math.random()<dt*.48) shard();
+      rocks.forEach(o=>{o.y+=o.vy*dt;o.a+=o.spin*dt}); shards.forEach(o=>{o.y+=o.vy*dt;o.phase+=dt*7});
+      rocks=rocks.filter(o=>o.y<H+o.r); shards=shards.filter(o=>o.y<H+30);
+      for(const o of rocks) if(Math.hypot(o.x-ship.x,o.y-ship.y)<o.r+ship.r*.7) return end();
+      shards=shards.filter(o=>{if(Math.hypot(o.x-ship.x,o.y-ship.y)<o.r+ship.r){score+=55; return false;} return true;});
+    }
+    function draw() {
+      ctx.clearRect(0,0,W,H); const bg=ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#071b38');bg.addColorStop(.55,'#071026');bg.addColorStop(1,'#02040d');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+      stars.forEach(s=>{ctx.fillStyle=`rgba(175,230,255,${.22+s.z*.38})`;ctx.fillRect(s.x,s.y,s.z*2,s.z*2);});
+      const haze=ctx.createRadialGradient(ship.x,ship.y,4,ship.x,ship.y,180);haze.addColorStop(0,'#32ceff1d');haze.addColorStop(1,'#32ceff00');ctx.fillStyle=haze;ctx.fillRect(0,0,W,H);
+      ship.trail.forEach((p,i)=>{ctx.fillStyle=`rgba(67,211,255,${(12-i)/190})`;ctx.beginPath();ctx.arc(p.x,p.y,23-i,0,7);ctx.fill();});
+      rocks.forEach(o=>{ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.a);ctx.fillStyle='#6e5360';ctx.beginPath();for(let i=0;i<9;i++){const a=i*7/9, rr=o.r*(.78+Math.sin(i*8+o.s)*.22);ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}ctx.closePath();ctx.fill();ctx.fillStyle='#352d3a';ctx.beginPath();ctx.arc(-o.r*.25,-o.r*.1,o.r*.28,0,7);ctx.fill();ctx.restore();});
+      shards.forEach(o=>{ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.phase);ctx.shadowColor='#4df6ff';ctx.shadowBlur=18;ctx.fillStyle='#80faff';ctx.beginPath();ctx.moveTo(0,-o.r);ctx.lineTo(o.r*.7,0);ctx.lineTo(0,o.r);ctx.lineTo(-o.r*.7,0);ctx.closePath();ctx.fill();ctx.restore();});
+      ctx.save();ctx.translate(ship.x,ship.y);ctx.shadowColor='#38dfff';ctx.shadowBlur=18;ctx.fillStyle='#b8f8ff';ctx.beginPath();ctx.moveTo(0,-24);ctx.lineTo(20,19);ctx.lineTo(0,12);ctx.lineTo(-20,19);ctx.closePath();ctx.fill();ctx.fillStyle='#178ac3';ctx.beginPath();ctx.arc(0,0,7,0,7);ctx.fill();ctx.restore();
+      ctx.fillStyle='#d5f6ff';ctx.font='800 18px system-ui';ctx.fillText(`× ${Math.floor(score)}`,20,32); status.textContent=`SCORE ${String(Math.floor(score)).padStart(4,'0')} · BEST ${String(best).padStart(4,'0')}`;
+      if(paused){ctx.fillStyle='#020611bb';ctx.fillRect(0,0,W,H);ctx.fillStyle='#e8faff';ctx.font='900 42px system-ui';ctx.textAlign='center';ctx.fillText('PAUSED',W/2,H/2);ctx.textAlign='left';}
+    }
+    function loop(now) { if(!running)return; const dt=Math.min(.05,(now-last)/1000);last=now;if(!paused)update(dt);draw();if(running)requestAnimationFrame(loop); }
+    start.addEventListener('click',begin); addEventListener('keydown',e=>{keys[e.key]=true;if(e.key==='p')paused=!paused;if(e.key==='r')begin();});addEventListener('keyup',e=>keys[e.key]=false);
+    canvas.addEventListener('pointermove',e=>{const r=canvas.getBoundingClientRect();pointerX=(e.clientX-r.left)/r.width*W;});canvas.addEventListener('pointerleave',()=>pointerX=null);canvas.addEventListener('pointerdown',e=>{if(!running)begin();});
+    reset();draw();
+  })();
+  </script>
+</body>
+</html>
